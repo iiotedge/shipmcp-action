@@ -1,0 +1,85 @@
+name: 'ShipMCP Security Audit'
+description: 'Audit MCP servers and remote endpoints for secrets, auth gates, rate limits, SSRF, and SQL safety with score gating and PR scorecards.'
+author: 'ShipMCP'
+
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  target:
+    description: 'Local MCP project directory to audit (ignored when probe-url is set)'
+    required: false
+    default: '.'
+  config:
+    description: 'Optional client MCP config JSON file path to validate'
+    required: false
+    default: ''
+  probe-url:
+    description: 'Optional live remote HTTPS MCP URL to probe (runs 8 live OWASP MCP/CWE security checks)'
+    required: false
+    default: ''
+  min-score:
+    description: 'Minimum 0-100 score required to pass CI'
+    required: false
+    default: '80'
+  fail-on-fail:
+    description: 'Fail the workflow if any finding has severity FAIL'
+    required: false
+    default: 'true'
+  cli-version:
+    description: 'npm version of shipmcp-cli to execute (e.g. latest or 0.5.0)'
+    required: false
+    default: 'latest'
+  cli-bin:
+    description: 'Optional local path to shipmcp-cli dist/bin.js (overrides npx)'
+    required: false
+    default: ''
+  comment-pr:
+    description: 'Post or update a PR comment scorecard (requires pull_request context & GITHUB_TOKEN)'
+    required: false
+    default: 'false'
+  github-token:
+    description: 'GitHub token for PR commenting when comment-pr is true'
+    required: false
+    default: ''
+
+outputs:
+  score:
+    description: 'Numeric 0-100 ShipMCP security audit score'
+    value: ${{ steps.audit.outputs.score }}
+  status:
+    description: 'Overall audit status (PASS, WARN, or FAIL)'
+    value: ${{ steps.audit.outputs.status }}
+  pass-count:
+    description: 'Number of PASS findings'
+    value: ${{ steps.audit.outputs.pass-count }}
+  warn-count:
+    description: 'Number of WARN findings'
+    value: ${{ steps.audit.outputs.warn-count }}
+  fail-count:
+    description: 'Number of FAIL findings'
+    value: ${{ steps.audit.outputs.fail-count }}
+  markdown-summary:
+    description: 'Formatted Markdown scorecard'
+    value: ${{ steps.audit.outputs.markdown-summary }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run ShipMCP Security Audit
+      id: audit
+      shell: bash
+      env:
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_PROBE_URL: ${{ inputs.probe-url }}
+        INPUT_MIN_SCORE: ${{ inputs.min-score }}
+        INPUT_FAIL_ON_FAIL: ${{ inputs.fail-on-fail }}
+        INPUT_CLI_VERSION: ${{ inputs.cli-version }}
+        INPUT_CLI_BIN: ${{ inputs.cli-bin }}
+        INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        node "$ACTION_PATH/src/evaluate.mjs"
