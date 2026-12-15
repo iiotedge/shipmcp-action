@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   buildCliArgs,
+  buildInventoryArgs,
   evaluateAuditOutcome,
   extractPrNumber,
   formatScorecardMarkdown,
@@ -43,17 +44,41 @@ const SAMPLE_FAIL_REPORT = {
 };
 
 describe('ShipMCP GitHub Action', () => {
-  it('builds CLI args cleanly for local target vs remote probe URL', () => {
+  it('builds CLI args cleanly for local target vs remote probe URL plus verify-lock and auth-token', () => {
     assert.deepEqual(buildCliArgs({ INPUT_TARGET: './server', INPUT_CONFIG: '.mcp.json' }), [
       'doctor',
-      '--json',
+      '--format',
+      'json',
       './server',
       '--config',
       '.mcp.json',
     ]);
     assert.deepEqual(
-      buildCliArgs({ INPUT_TARGET: './server', INPUT_PROBE_URL: 'https://mcp.example.com/mcp' }),
-      ['doctor', '--json', '--probe', 'https://mcp.example.com/mcp'],
+      buildCliArgs({
+        INPUT_TARGET: './server',
+        INPUT_PROBE_URL: 'https://mcp.example.com/mcp',
+        INPUT_AUTH_TOKEN: 'tok_live_123',
+        INPUT_VERIFY_LOCK: './shipmcp-lock.json',
+      }),
+      [
+        'doctor',
+        '--format',
+        'json',
+        '--probe',
+        'https://mcp.example.com/mcp',
+        '--auth-token',
+        'tok_live_123',
+        '--verify-lock',
+        './shipmcp-lock.json',
+      ],
+    );
+    assert.deepEqual(
+      buildCliArgs({ INPUT_TARGET: '.', INPUT_VERIFY_LOCK: 'true' }, { format: 'sarif' }),
+      ['doctor', '--format', 'sarif', '.', '--verify-lock'],
+    );
+    assert.deepEqual(
+      buildInventoryArgs({ INPUT_TARGET: './server', INPUT_CONFIG: '.mcp.json' }),
+      ['inventory', './server', '--config', '.mcp.json', '--no-system', '--strict', '--json'],
     );
   });
 
@@ -152,6 +177,93 @@ describe('ShipMCP GitHub Action', () => {
         },
       );
       assert.equal(failCode, 1);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('writes SARIF 2.1.0 artifact, blocks path traversal on sarif-file, and enforces inventory-strict', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shipmcp-action-sarif-'));
+    const outputFile = path.join(tmpDir, 'github_output.txt');
+
+    try {
+      const code = await runAction(
+        {
+          INPUT_TARGET: '.',
+          INPUT_MIN_SCORE: '80',
+          INPUT_VERIFY_LOCK: 'true',
+          INPUT_SARIF_FILE: 'reports/shipmcp.sarif',
+          INPUT_INVENTORY_STRICT: 'true',
+          INPUT_CLI_BIN: '/fake/bin.js',
+          GITHUB_WORKSPACE: tmpDir,
+          GITHUB_OUTPUT: outputFile,
+        },
+        {
+          spawnSyncFn: (_cmd, args) => {
+            if (args.includes('inventory')) {
+              return {
+                status: 0,
+                stdout: JSON.stringify({ summary: { totalServers: 2, fail: 0 } }),
+                stderr: '',
+              };
+            }
+            if (args.includes('sarif')) {
+              return {
+                status: 0,
+                stdout: JSON.stringify({ version: '2.1.0', runs: [] }),
+                stderr: '',
+              };
+            }
+            return { status: 0, stdout: JSON.stringify(SAMPLE_PASS_REPORT), stderr: '' };
+          },
+        },
+      );
+      assert.equal(code, 0);
+      const writtenSarif = path.join(tmpDir, 'reports/shipmcp.sarif');
+      assert.equal(JSON.parse(fs.readFileSync(writtenSarif, 'utf8')).version, '2.1.0');
+      const ghOut = fs.readFileSync(outputFile, 'utf8');
+      assert.ok(ghOut.includes('inventory-status<<'));
+      assert.ok(ghOut.includes('PASS'));
+
+      // Inventory strict failure fails CI even when doctor passes
+      const invFailCode = await runAction(
+        {
+          INPUT_TARGET: '.',
+          INPUT_INVENTORY_STRICT: 'true',
+          INPUT_CLI_BIN: '/fake/bin.js',
+          GITHUB_WORKSPACE: tmpDir,
+        },
+        {
+          spawnSyncFn: (_cmd, args) => {
+            if (args.includes('inventory')) {
+              return {
+                status: 1,
+                stdout: JSON.stringify({ summary: { totalServers: 3, fail: 2 } }),
+                stderr: '',
+              };
+            }
+            return { status: 0, stdout: JSON.stringify(SAMPLE_PASS_REPORT), stderr: '' };
+          },
+        },
+      );
+      assert.equal(invFailCode, 1);
+
+      // Path traversal rejection on sarif-file
+      await assert.rejects(
+        () =>
+          runAction(
+            {
+              INPUT_TARGET: '.',
+              INPUT_SARIF_FILE: '../../outside.sarif',
+              INPUT_CLI_BIN: '/fake/bin.js',
+              GITHUB_WORKSPACE: tmpDir,
+            },
+            {
+              spawnSyncFn: () => ({ status: 0, stdout: JSON.stringify(SAMPLE_PASS_REPORT), stderr: '' }),
+            },
+          ),
+        /within workspace root/,
+      );
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
