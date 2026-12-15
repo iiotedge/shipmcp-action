@@ -16,9 +16,25 @@ inputs:
     required: false
     default: ''
   probe-url:
-    description: 'Optional live remote HTTPS MCP URL to probe (runs 8 live OWASP MCP/CWE security checks)'
+    description: 'Optional live remote HTTPS MCP URL to probe (runs live OWASP MCP/CWE security checks)'
     required: false
     default: ''
+  auth-token:
+    description: 'Optional Bearer or license token passed via --auth-token when probing live tools/list schemas'
+    required: false
+    default: ''
+  verify-lock:
+    description: 'Pass "true" or a path to shipmcp-lock.json to verify cryptographic tool manifest integrity (--verify-lock)'
+    required: false
+    default: ''
+  sarif-file:
+    description: 'Optional output file path to write SARIF 2.1.0 JSON results (--format sarif) for GitHub Code Scanning'
+    required: false
+    default: ''
+  inventory-strict:
+    description: 'Run "shipmcp inventory --no-system --strict --json" to flag unpinned npx/uvx, shell wrappers, or plaintext env secrets'
+    required: false
+    default: 'false'
   min-score:
     description: 'Minimum 0-100 score required to pass CI'
     required: false
@@ -63,6 +79,12 @@ outputs:
   markdown-summary:
     description: 'Formatted Markdown scorecard'
     value: ${{ steps.audit.outputs.markdown-summary }}
+  sarif-file:
+    description: 'Written SARIF 2.1.0 file path when sarif-file input is set'
+    value: ${{ steps.audit.outputs.sarif-file }}
+  inventory-status:
+    description: 'Inventory check status (PASS, FAIL, or SKIPPED)'
+    value: ${{ steps.audit.outputs.inventory-status }}
 
 runs:
   using: 'composite'
@@ -74,6 +96,10 @@ runs:
         INPUT_TARGET: ${{ inputs.target }}
         INPUT_CONFIG: ${{ inputs.config }}
         INPUT_PROBE_URL: ${{ inputs.probe-url }}
+        INPUT_AUTH_TOKEN: ${{ inputs.auth-token }}
+        INPUT_VERIFY_LOCK: ${{ inputs.verify-lock }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_INVENTORY_STRICT: ${{ inputs.inventory-strict }}
         INPUT_MIN_SCORE: ${{ inputs.min-score }}
         INPUT_FAIL_ON_FAIL: ${{ inputs.fail-on-fail }}
         INPUT_CLI_VERSION: ${{ inputs.cli-version }}
